@@ -1,4 +1,5 @@
 using System.IO.Compression;
+using System.Security.Claims;
 using Microsoft.AspNetCore.Mvc;
 
 public static class BatchEndpoints
@@ -7,7 +8,9 @@ public static class BatchEndpoints
 
     public static void MapBatchEndpoints(this IEndpointRouteBuilder app)
     {
-        app.MapPost("/batches", async (IFormFileCollection images, [FromForm] string operation,
+        var api = app.MapGroup("/batches").RequireAuthorization();
+
+        api.MapPost("", async (IFormFileCollection images, [FromForm] string operation, ClaimsPrincipal user,
             IJobStore store, IFileStorage files) =>
         {
             if (images.Count is 0 or > MaxImages)
@@ -27,25 +30,34 @@ public static class BatchEndpoints
             var batchId = Guid.NewGuid();
             var now = DateTimeOffset.UtcNow;
             var jobs = contents.Select((_, i) =>
-                new Job(Guid.NewGuid(), operation, JobStatus.Queued, CreatedAt: now, BatchId: batchId, Position: i + 1))
+                new Job(Guid.NewGuid(), operation, JobStatus.Queued, CreatedAt: now, BatchId: batchId, Position: i + 1,
+                    OwnerId: user.UserId()))
                 .ToList();
             for (var i = 0; i < jobs.Count; i++) await files.SaveAsync(jobs[i].Id, "input", contents[i]);
             await store.AddAsync(jobs);   // one transaction: all jobs appear together
 
             return Results.Accepted($"/batches/{batchId}", new { id = batchId, total = jobs.Count });
-        }).DisableAntiforgery();
+        })
+        .RequireRateLimiting(RateLimits.Upload)
+        .DisableAntiforgery();
 
-        app.MapGet("/batches/{id:guid}", async (Guid id, IJobStore store) =>
+        api.MapGet("", async (ClaimsPrincipal user, IJobStore store) =>
+            (await store.FindRecentBatchJobsAsync(user.UserId()))
+                .GroupBy(j => j.BatchId)
+                .Select(g => new { id = g.Key, operation = g.First().Type, progress = BatchProgress.From(g.ToList()) })
+                .Take(10));
+
+        api.MapGet("/{id:guid}", async (Guid id, ClaimsPrincipal user, IJobStore store) =>
         {
-            var jobs = await store.FindBatchAsync(id);
+            var jobs = await OwnedBatch(store, id, user);
             return jobs.Count == 0
                 ? Results.NotFound()
                 : Results.Ok(new { id, progress = BatchProgress.From(jobs), jobs });
         });
 
-        app.MapGet("/batches/{id:guid}/download", async (Guid id, IJobStore store, IFileStorage files) =>
+        api.MapGet("/{id:guid}/download", async (Guid id, ClaimsPrincipal user, IJobStore store, IFileStorage files) =>
         {
-            var jobs = await store.FindBatchAsync(id);
+            var jobs = await OwnedBatch(store, id, user);
             if (jobs.Count == 0) return Results.NotFound();
             if (!BatchProgress.From(jobs).Finished) return Results.Conflict(new { error = "batch is still running" });
 
@@ -67,4 +79,8 @@ public static class BatchEndpoints
             return Results.File(zipStream, "application/zip", $"batch-{id}.zip");
         });
     }
+
+    // Returns nothing for another user's batch.
+    private static async Task<List<Job>> OwnedBatch(IJobStore store, Guid id, ClaimsPrincipal user) =>
+        (await store.FindBatchAsync(id)).Where(j => j.OwnerId == user.UserId()).ToList();
 }

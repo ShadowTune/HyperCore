@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
 
 public enum JobStatus { Queued, Running, Succeeded, Failed }
@@ -5,12 +6,13 @@ public enum JobStatus { Queued, Running, Succeeded, Failed }
 // Type is the image operation, for example "grayscale".
 public record Job(Guid Id, string Type, JobStatus Status, string? Error = null,
     DateTimeOffset CreatedAt = default, DateTimeOffset? LeaseExpiresAt = null, int Attempts = 0,
-    Guid? BatchId = null, int Position = 0);
+    Guid? BatchId = null, int Position = 0, [property: JsonIgnore] Guid OwnerId = default);
 
 public interface IJobStore
 {
     Task AddAsync(IReadOnlyList<Job> jobs);
     Task<List<Job>> FindBatchAsync(Guid batchId);
+    Task<List<Job>> FindRecentBatchJobsAsync(Guid ownerId);
     Task<Job?> FindAsync(Guid id);
     Task<int> CountQueuedAsync();
     Task<Job?> ClaimNextAsync();
@@ -38,6 +40,13 @@ public class JobStore(IDbContextFactory<AppDbContext> factory, RetryOptions retr
     {
         await using var db = await factory.CreateDbContextAsync();
         return await db.Jobs.AsNoTracking().Where(j => j.BatchId == batchId).OrderBy(j => j.Position).ToListAsync();
+    }
+
+    public async Task<List<Job>> FindRecentBatchJobsAsync(Guid ownerId)
+    {
+        await using var db = await factory.CreateDbContextAsync();
+        return await db.Jobs.AsNoTracking().Where(j => j.OwnerId == ownerId && j.BatchId != null)
+            .OrderByDescending(j => j.CreatedAt).Take(200).ToListAsync();
     }
 
     public async Task<int> CountQueuedAsync()

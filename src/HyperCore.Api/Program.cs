@@ -1,4 +1,6 @@
 using System.Text.Json.Serialization;
+using Microsoft.AspNetCore.Authentication.BearerToken;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -16,6 +18,23 @@ builder.Services.AddSingleton(new RetryOptions(
     TimeSpan.FromSeconds(builder.Configuration.GetValue("LeaseSeconds", 30)),
     builder.Configuration.GetValue("MaxAttempts", 3)));
 builder.Services.AddSingleton<IJobStore, JobStore>();
+builder.Services.AddSingleton<IAccountStore, AccountStore>();
+builder.Services.AddSingleton<IPasswordHasher<Account>, PasswordHasher<Account>>();
+builder.Services.AddAuthentication(BearerTokenDefaults.AuthenticationScheme)
+    .AddBearerToken(o =>
+    {
+        o.BearerTokenExpiration = TimeSpan.FromHours(8);
+        // Browsers cannot set headers on WebSockets, so the hub alone reads the token from the query.
+        o.Events.OnMessageReceived = context =>
+        {
+            if (context.Request.Path.StartsWithSegments("/hub")) context.Token = context.Request.Query["access_token"];
+            return Task.CompletedTask;
+        };
+    });
+builder.Services.AddSignalR();
+builder.Services.AddSingleton<IJobNotifier, SignalRNotifier>();
+builder.Services.AddAuthorization();
+builder.Services.AddHyperCoreRateLimits();
 
 // Shared secret that proves a request comes from one of our workers.
 var workerKey = builder.Configuration["WorkerKey"];
@@ -43,8 +62,25 @@ app.MapGet("/health", async (IDbContextFactory<AppDbContext> factory) =>
         : Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
 });
 
+// The dashboard: plain files from wwwroot. The policy lets the page run only its own scripts.
+app.Use((context, next) =>
+{
+    context.Response.Headers.ContentSecurityPolicy = "default-src 'self'; img-src 'self' blob:";
+    context.Response.Headers.XContentTypeOptions = "nosniff";
+    return next();
+});
+app.UseDefaultFiles();
+app.UseStaticFiles();
+
+// Order matters: first find out who is calling, then check permission and limits.
+app.UseAuthentication();
+app.UseAuthorization();
+app.UseRateLimiter();
+
+app.MapAuthEndpoints();
 app.MapJobEndpoints();
 app.MapBatchEndpoints();
 app.MapWorkerEndpoints(workerKey);
+app.MapHub<DashboardHub>("/hub");
 
 app.Run();

@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>HyperCore</title>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <header>
+    <h1>HyperCore</h1>
+    <div id="session" hidden><span id="who"></span> <span id="live"></span> <button id="signout">Sign out</button></div>
+  </header>
+  <p id="message" role="alert"></p>
+
+  <form id="auth" class="card">
+    <h2>Sign in</h2>
+    <label>Username <input name="username" required autocomplete="username"></label>
+    <label>Password <input name="password" type="password" required minlength="10" autocomplete="current-password"></label>
+    <div class="row"><button value="login">Sign in</button><button value="register" class="secondary">Create account</button></div>
+  </form>
+
+  <main id="app" hidden>
+    <form id="upload" class="card">
+      <h2>Process images</h2>
+      <label id="drop">Drop PNG or JPEG images here, or click to choose (up to 20, 10 MB each)
+        <input id="files" type="file" accept="image/png,image/jpeg" multiple></label>
+      <p id="chosen">No images chosen</p>
+      <div class="row">
+        <label>Operation
+          <select name="operation">
+            <option value="edges">Edge detection</option>
+            <option value="grayscale">Grayscale</option>
+            <option value="blur">Blur</option>
+            <option value="thumbnail">Thumbnail</option>
+          </select></label>
+        <button>Upload</button>
+      </div>
+    </form>
+    <h2>Your batches</h2>
+    <div id="batches"></div>
+  </main>
+
+  <script src="signalr.min.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

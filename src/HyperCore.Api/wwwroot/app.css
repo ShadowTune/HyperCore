@@ -1,0 +1,17 @@
+:root { color-scheme: light dark; --line: #8885; --accent: #2563eb; }
+body { font: 15px/1.5 system-ui, sans-serif; max-width: 860px; margin: 0 auto; padding: 16px; }
+header, .row, .batch-head { display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+h1 { font-size: 22px; } h2 { font-size: 17px; margin: 0 0 12px; }
+.card { border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-bottom: 16px; }
+.row { justify-content: flex-start; align-items: end; }
+label { display: flex; flex-direction: column; gap: 4px; margin-bottom: 12px; }
+input, select { font: inherit; padding: 6px; }
+button { font: inherit; padding: 7px 14px; border: 0; border-radius: 6px; background: var(--accent); color: white; cursor: pointer; margin-bottom: 12px; }
+button.secondary { background: #6b7280; }
+button:disabled { opacity: .5; }
+#drop { border: 2px dashed var(--line); border-radius: 8px; padding: 24px; text-align: center; align-items: center; cursor: pointer; }
+#drop.over { border-color: var(--accent); }
+progress { width: 100%; height: 12px; }
+.thumbs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.thumbs img { width: 120px; height: 90px; object-fit: contain; border: 1px solid var(--line); border-radius: 6px; }
+#message { color: #dc2626; min-height: 1.5em; }

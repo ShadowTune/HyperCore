@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using Microsoft.AspNetCore.Mvc;
 
 public static class Uploads
@@ -20,7 +21,11 @@ public static class JobEndpoints
 {
     public static void MapJobEndpoints(this IEndpointRouteBuilder app)
     {
-        app.MapPost("/jobs", async (IFormFile image, [FromForm] string operation, IJobStore store, IFileStorage files) =>
+        // Every route in this group requires a valid token.
+        var api = app.MapGroup("/jobs").RequireAuthorization();
+
+        api.MapPost("", async (IFormFile image, [FromForm] string operation, ClaimsPrincipal user,
+            IJobStore store, IFileStorage files) =>
         {
             var (data, error) = await Uploads.ReadAsync(image, operation);
             if (error is not null) return Results.BadRequest(new { error });
@@ -28,17 +33,23 @@ public static class JobEndpoints
             if (await store.CountQueuedAsync() >= Uploads.MaxQueuedJobs)
                 return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
 
-            var job = new Job(Guid.NewGuid(), operation, JobStatus.Queued, CreatedAt: DateTimeOffset.UtcNow);
+            var job = new Job(Guid.NewGuid(), operation, JobStatus.Queued, CreatedAt: DateTimeOffset.UtcNow,
+                OwnerId: user.UserId());
             await files.SaveAsync(job.Id, "input", data);   // saved before workers can see the job
             await store.AddAsync([job]);
             return Results.Accepted($"/jobs/{job.Id}", job);
-        }).DisableAntiforgery();   // no cookies are used, so cross-site request forgery does not apply yet
+        })
+        .RequireRateLimiting(RateLimits.Upload)
+        .DisableAntiforgery();   // tokens are sent in a header, not cookies, so CSRF does not apply
 
-        app.MapGet("/jobs/{id:guid}", async (Guid id, IJobStore store) =>
-            await store.FindAsync(id) is { } job ? Results.Ok(job) : Results.NotFound());
+        // Someone else's job looks exactly like a missing one, so ids cannot be probed.
+        api.MapGet("/{id:guid}", async (Guid id, ClaimsPrincipal user, IJobStore store) =>
+            await store.FindAsync(id) is { } job && job.OwnerId == user.UserId()
+                ? Results.Ok(job) : Results.NotFound());
 
-        app.MapGet("/jobs/{id:guid}/result", async (Guid id, IJobStore store, IFileStorage files) =>
-            await store.FindAsync(id) is { Status: JobStatus.Succeeded } && files.Open(id, "result.png") is { } stream
+        api.MapGet("/{id:guid}/result", async (Guid id, ClaimsPrincipal user, IJobStore store, IFileStorage files) =>
+            await store.FindAsync(id) is { Status: JobStatus.Succeeded } job && job.OwnerId == user.UserId()
+                && files.Open(id, "result.png") is { } stream
                 ? Results.Stream(stream, "image/png", $"{id}.png")
                 : Results.NotFound());
     }

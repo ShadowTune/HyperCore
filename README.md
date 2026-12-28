@@ -31,17 +31,30 @@ In other terminals, one per worker:
 
 ## Use
 
+Open http://127.0.0.1:5080 for the dashboard: create an account, drag in images and watch progress.
+The same things can be done from the terminal:
+
+Create an account once, then sign in to get a token (valid for 8 hours):
+
+    curl -X POST http://127.0.0.1:5080/auth/register -H 'Content-Type: application/json' \
+         -d '{"username":"yourname","password":"a-long-password"}'
+    TOKEN=$(curl -s -X POST http://127.0.0.1:5080/auth/login -H 'Content-Type: application/json' \
+         -d '{"username":"yourname","password":"a-long-password"}' \
+         | python3 -c 'import sys,json; print(json.load(sys.stdin)["accessToken"])')
+
+Every job and batch request needs `-H "Authorization: Bearer $TOKEN"`.
+
 Operations: grayscale, blur, edges, thumbnail.
 
-    curl -X POST http://127.0.0.1:5080/jobs -F operation=edges -F image=@photo.jpg
-    curl http://127.0.0.1:5080/jobs/JOB_ID
-    curl -o result.png http://127.0.0.1:5080/jobs/JOB_ID/result
+    curl -H "Authorization: Bearer $TOKEN" -X POST http://127.0.0.1:5080/jobs -F operation=edges -F image=@photo.jpg
+    curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:5080/jobs/JOB_ID
+    curl -H "Authorization: Bearer $TOKEN" -o result.png http://127.0.0.1:5080/jobs/JOB_ID/result
 
 Batches (up to 20 images), shared between all running workers:
 
-    curl -X POST http://127.0.0.1:5080/batches -F operation=edges -F images=@a.jpg -F images=@b.jpg
-    curl http://127.0.0.1:5080/batches/BATCH_ID
-    curl -o results.zip http://127.0.0.1:5080/batches/BATCH_ID/download
+    curl -H "Authorization: Bearer $TOKEN" -X POST http://127.0.0.1:5080/batches -F operation=edges -F images=@a.jpg -F images=@b.jpg
+    curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:5080/batches/BATCH_ID
+    curl -H "Authorization: Bearer $TOKEN" -o results.zip http://127.0.0.1:5080/batches/BATCH_ID/download
 
 ## Failure demo
 
@@ -57,5 +70,4 @@ Start a slow worker, upload an image, kill that worker with `kill -9`, then star
 
 ## Not built yet
 
-User accounts, rate limits,
-dashboard, HTTPS, cleanup of old images, deployment.
+HTTPS, cleanup of old images, deployment.
