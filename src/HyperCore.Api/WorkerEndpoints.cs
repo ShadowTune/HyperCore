@@ -18,9 +18,9 @@ public static class WorkerEndpoints
                 ? await next(context)
                 : Results.Unauthorized());
 
-        worker.MapPost("/next", async (IJobStore store) =>
+        worker.MapPost("/next", async (IJobStore store, RetryOptions retry) =>
             await store.ClaimNextAsync() is { } job
-                ? Results.Ok(new { job.Id, operation = job.Type })
+                ? Results.Ok(new { job.Id, operation = job.Type, attempt = job.Attempts, retry.HeartbeatSeconds })
                 : Results.NoContent());
 
         worker.MapGet("/jobs/{id:guid}/input", (Guid id, IFileStorage files) =>
@@ -28,20 +28,29 @@ public static class WorkerEndpoints
                 ? Results.Stream(stream, "application/octet-stream")
                 : Results.NotFound());
 
-        worker.MapPost("/jobs/{id:guid}/result", async (Guid id, HttpRequest request, IJobStore store, IFileStorage files) =>
+        // 409 Conflict tells a worker that the job is no longer its own.
+        worker.MapPost("/jobs/{id:guid}/heartbeat", async (Guid id, int attempt, IJobStore store) =>
+            await store.RenewLeaseAsync(id, attempt) ? Results.NoContent() : Results.Conflict());
+
+        worker.MapPost("/jobs/{id:guid}/result", async (Guid id, int attempt, HttpRequest request,
+            IJobStore store, IFileStorage files) =>
         {
             using var buffer = new MemoryStream();
             await request.Body.CopyToAsync(buffer);
             var png = buffer.ToArray();
             if (!ImageRules.IsPng(png)) return Results.BadRequest();
-            if (await store.FindAsync(id) is not { Status: JobStatus.Running }) return Results.Conflict();
+            if (!await store.RenewLeaseAsync(id, attempt)) return Results.Conflict();
 
             await files.SaveAsync(id, "result.png", png);   // file first, then mark the job done
-            return await store.FinishAsync(id, JobStatus.Succeeded, null) ? Results.NoContent() : Results.Conflict();
+            return await store.FinishAsync(id, attempt, JobStatus.Succeeded, null)
+                ? Results.NoContent() : Results.Conflict();
         });
 
-        worker.MapPost("/jobs/{id:guid}/fail", async (Guid id, IJobStore store) =>
-            await store.FinishAsync(id, JobStatus.Failed, "the image could not be processed")
-                ? Results.NoContent() : Results.Conflict());
+        worker.MapPost("/jobs/{id:guid}/fail", async (Guid id, int attempt, IJobStore store, RetryOptions retry) =>
+        {
+            var status = retry.StatusAfterFailure(attempt);
+            var error = status == JobStatus.Failed ? "the image could not be processed" : null;
+            return await store.FinishAsync(id, attempt, status, error) ? Results.NoContent() : Results.Conflict();
+        });
     }
 }

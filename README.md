@@ -43,6 +43,13 @@ Batches (up to 20 images), shared between all running workers:
     curl http://127.0.0.1:5080/batches/BATCH_ID
     curl -o results.zip http://127.0.0.1:5080/batches/BATCH_ID/download
 
+## Failure demo
+
+Workers send heartbeats. If one dies, its job is given to another after 30 seconds (3 attempts at most).
+Start a slow worker, upload an image, kill that worker with `kill -9`, then start a normal one:
+
+    HYPERCORE_TEST_DELAY_SECONDS=60 HYPERCORE_WORKER_KEY="your-worker-secret" ./worker/build/hypercore-worker
+
 ## Test
 
     dotnet test tests/HyperCore.Tests
@@ -50,5 +57,5 @@ Batches (up to 20 images), shared between all running workers:
 
 ## Not built yet
 
-Heartbeats and retries, user accounts, rate limits,
+User accounts, rate limits,
 dashboard, HTTPS, cleanup of old images, deployment.

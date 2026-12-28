@@ -12,6 +12,9 @@ var connectionString = builder.Configuration.GetConnectionString("Default")
 
 // Dependency injection: classes ask for what they need; it is wired up here.
 builder.Services.AddDbContextFactory<AppDbContext>(o => o.UseNpgsql(connectionString));
+builder.Services.AddSingleton(new RetryOptions(
+    TimeSpan.FromSeconds(builder.Configuration.GetValue("LeaseSeconds", 30)),
+    builder.Configuration.GetValue("MaxAttempts", 3)));
 builder.Services.AddSingleton<IJobStore, JobStore>();
 
 // Shared secret that proves a request comes from one of our workers.

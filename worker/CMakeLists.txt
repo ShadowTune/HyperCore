@@ -9,6 +9,7 @@ endif()
 add_compile_options(-Wall -Wextra)
 
 find_package(CURL REQUIRED)
+find_package(Threads REQUIRED)
 find_package(nlohmann_json 3 REQUIRED)
 find_package(OpenCV REQUIRED COMPONENTS core imgproc imgcodecs)
 
@@ -16,8 +17,8 @@ add_library(operations STATIC operations.cpp)
 target_include_directories(operations PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${OpenCV_INCLUDE_DIRS})
 target_link_libraries(operations PUBLIC ${OpenCV_LIBS})
 
-add_executable(hypercore-worker main.cpp api_client.cpp)
-target_link_libraries(hypercore-worker PRIVATE operations CURL::libcurl nlohmann_json::nlohmann_json)
+add_executable(hypercore-worker main.cpp api_client.cpp heartbeat.cpp)
+target_link_libraries(hypercore-worker PRIVATE operations CURL::libcurl Threads::Threads nlohmann_json::nlohmann_json)
 
 find_package(GTest)
 if(GTest_FOUND)
