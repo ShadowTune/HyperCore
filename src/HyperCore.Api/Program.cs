@@ -50,6 +50,11 @@ if (workerKey is null || workerKey.Length < 16)
 var storageRoot = Path.GetFullPath(builder.Configuration["StoragePath"] ?? "../../storage",
     builder.Environment.ContentRootPath);
 builder.Services.AddSingleton<IFileStorage>(new LocalFileStorage(storageRoot));
+// Images are removed after a day by default. Set RetentionHours to 0 to keep them forever.
+var retentionHours = builder.Configuration.GetValue("RetentionHours", 24.0);
+if (retentionHours > 0)
+    builder.Services.AddHostedService(services => ActivatorUtilities.CreateInstance<CleanupService>(
+        services, TimeSpan.FromHours(retentionHours)));
 // Large enough for a processed PNG coming back from a worker; uploads have their own lower limit.
 builder.WebHost.ConfigureKestrel(k => k.Limits.MaxRequestBodySize = 100 * 1024 * 1024);
 

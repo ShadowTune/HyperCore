@@ -1,3 +1,4 @@
 {
-    "cmake.sourceDirectory": "/home/ubuntu/Documents/hypercore/worker"
+    "cmake.sourceDirectory": "/home/ubuntu/Documents/hypercore/worker",
+    "python.terminal.useEnvFile": true
 }

@@ -4,6 +4,7 @@ public interface IFileStorage
 {
     Task SaveAsync(Guid jobId, string name, byte[] data);
     Stream? Open(Guid jobId, string name);
+    void Delete(Guid jobId);
 }
 
 public class LocalFileStorage(string root) : IFileStorage
@@ -23,4 +24,10 @@ public class LocalFileStorage(string root) : IFileStorage
 
     public Stream? Open(Guid jobId, string name) =>
         File.Exists(PathFor(jobId, name)) ? File.OpenRead(PathFor(jobId, name)) : null;
+
+    public void Delete(Guid jobId)
+    {
+        var folder = Path.Combine(root, jobId.ToString("N"));
+        if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
+    }
 }

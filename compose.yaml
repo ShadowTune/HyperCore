@@ -1,0 +1,58 @@
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: hypercore
+      POSTGRES_DB: hypercore
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it in .env}
+    volumes: [db-data:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "hypercore"]
+      interval: 5s
+      retries: 10
+    restart: unless-stopped
+
+  api:
+    build: { context: ., dockerfile: src/HyperCore.Api/Dockerfile }
+    environment:
+      ConnectionStrings__Default: Host=db;Database=hypercore;Username=hypercore;Password=${POSTGRES_PASSWORD}
+      WorkerKey: ${WORKER_KEY:?set it in .env}
+      StoragePath: /data/storage
+      RetentionHours: ${RETENTION_HOURS:-24}
+      # Behind Caddy: take the visitor's real address from the proxy, so rate limits are per visitor.
+      # Safe only because no port of this service is published.
+      ASPNETCORE_FORWARDEDHEADERS_ENABLED: "true"
+    volumes:
+      - images:/data/storage
+      - keys:/home/app/.aspnet
+    depends_on:
+      db: { condition: service_healthy }
+    restart: unless-stopped
+
+  worker:
+    build: ./worker
+    environment:
+      HYPERCORE_SERVER: http://api:8080
+      HYPERCORE_WORKER_KEY: ${WORKER_KEY}
+      OPENCV_IO_MAX_IMAGE_PIXELS: "16000000"
+    deploy:
+      replicas: ${WORKERS:-2}
+    depends_on: [api]
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2
+    ports: ["80:80", "443:443"]
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-localhost}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data   # certificates survive restarts
+    depends_on: [api]
+    restart: unless-stopped
+
+volumes:
+  db-data:
+  images:
+  keys:
+  caddy-data:

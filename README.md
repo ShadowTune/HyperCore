@@ -76,6 +76,26 @@ Start a slow worker, upload an image, kill that worker with `kill -9`, then star
 
     HYPERCORE_TEST_DELAY_SECONDS=60 HYPERCORE_WORKER_KEY="your-worker-secret" ./worker/build/hypercore-worker
 
+## Cleanup
+
+Finished jobs and their images are deleted 24 hours after upload. Change this with `RetentionHours`
+(`0` keeps everything).
+
+## Run with Docker (HTTPS)
+
+Needs the database migrations in `src/HyperCore.Api/Migrations` (created during setup).
+
+    sudo apt install -y docker.io docker-compose-v2
+    cp .env.example .env      # then put your own secrets in .env
+    sudo docker compose up --build -d
+
+Open https://localhost. The browser warns once, because a local certificate is self-made. On a server,
+set `SITE_ADDRESS` to your domain name and Caddy gets a real certificate by itself.
+Only Caddy is reachable from outside; the database, API and workers stay on the private network.
+
+    sudo docker compose logs -f api worker
+    sudo docker compose down             # add -v to also delete the data
+
 ## Test
 
     dotnet test tests/HyperCore.Tests
@@ -83,4 +103,4 @@ Start a slow worker, upload an image, kill that worker with `kill -9`, then star
 
 ## Not built yet
 
-HTTPS, cleanup of old images, deployment.
+Automated tests on GitHub, deployment to a public server.

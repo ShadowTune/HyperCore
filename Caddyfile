@@ -1,0 +1,7 @@
+# Caddy handles HTTPS and passes requests on to the API.
+{$SITE_ADDRESS:localhost} {
+	# The worker endpoints are for our own containers only, never for the internet.
+	respond /worker/* 404
+	header Strict-Transport-Security "max-age=31536000"
+	reverse_proxy api:8080
+}

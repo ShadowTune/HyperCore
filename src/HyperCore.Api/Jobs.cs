@@ -19,6 +19,8 @@ public interface IJobStore
     Task<Job?> ClaimNextAsync();
     Task<bool> RenewLeaseAsync(Guid id, int attempt);
     Task<bool> FinishAsync(Guid id, int attempt, JobStatus status, string? error);
+    Task<List<Guid>> FindExpiredAsync(DateTimeOffset cutoff, int limit);
+    Task DeleteAsync(IReadOnlyList<Guid> ids);
 }
 
 // The only class that talks to the database (Repository). The jobs table is also the queue.
@@ -126,6 +128,24 @@ public class JobStore(IDbContextFactory<AppDbContext> factory, RetryOptions retr
         return await Owned(db, id, attempt).ExecuteUpdateAsync(s => s
             .SetProperty(j => j.Status, status)
             .SetProperty(j => j.Error, error)) == 1;
+    }
+
+    public async Task<List<Guid>> FindExpiredAsync(DateTimeOffset cutoff, int limit)
+    {
+        await using var db = await factory.CreateDbContextAsync();
+        // A batch is kept whole while any of its jobs still has work to do.
+        var unfinished = db.Jobs.Where(j => j.Status == JobStatus.Queued || j.Status == JobStatus.Running)
+            .Select(j => j.BatchId);
+        return await db.Jobs
+            .Where(j => (j.Status == JobStatus.Succeeded || j.Status == JobStatus.Failed) && j.CreatedAt < cutoff
+                && (j.BatchId == null || !unfinished.Contains(j.BatchId)))
+            .OrderBy(j => j.CreatedAt).Select(j => j.Id).Take(limit).ToListAsync();
+    }
+
+    public async Task DeleteAsync(IReadOnlyList<Guid> ids)
+    {
+        await using var db = await factory.CreateDbContextAsync();
+        await db.Jobs.Where(j => ids.Contains(j.Id)).ExecuteDeleteAsync();
     }
 
     // The attempt number is a "fencing token": a worker that was presumed dead and comes back
