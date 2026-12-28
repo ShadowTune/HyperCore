@@ -1,11 +1,12 @@
 # HyperCore
 
-A job processing system: an ASP.NET Core API queues jobs, stores them in PostgreSQL, and C++
-workers fetch and run them. Work in progress towards a distributed computing platform.
+A distributed image processing platform. An ASP.NET Core API accepts images, stores job
+information in PostgreSQL, and C++/OpenCV workers fetch and process them. Work in progress.
 
 ## Requirements (Ubuntu)
 
-    sudo apt install -y dotnet-sdk-10.0 build-essential cmake postgresql libcurl4-openssl-dev nlohmann-json3-dev
+    sudo apt install -y dotnet-sdk-10.0 build-essential cmake postgresql \
+        libcurl4-openssl-dev nlohmann-json3-dev libopencv-dev libgtest-dev
 
 ## Setup (once)
 
@@ -17,25 +18,37 @@ workers fetch and run them. Work in progress towards a distributed computing pla
     dotnet user-secrets set "WorkerKey" "choose-a-long-secret-of-16-or-more"
     dotnet tool install --global dotnet-ef --version "10.*"
     export PATH="$PATH:$HOME/.dotnet/tools"
-    dotnet ef migrations add InitialCreate   # skip if a Migrations folder already exists
+    dotnet ef migrations add InitialCreate   # use another name if migrations already exist
 
 ## Run
 
     cmake -S worker -B worker/build && cmake --build worker/build
     cd src/HyperCore.Api && dotnet run --urls http://127.0.0.1:5080
 
-    curl -X POST http://127.0.0.1:5080/jobs -H 'Content-Type: application/json' \
-         -d '{"type":"prime_count","limit":1000000}'
+In other terminals, one per worker:
+
+    OPENCV_IO_MAX_IMAGE_PIXELS=16000000 HYPERCORE_WORKER_KEY="your-worker-secret" ./worker/build/hypercore-worker
+
+## Use
+
+Operations: grayscale, blur, edges, thumbnail.
+
+    curl -X POST http://127.0.0.1:5080/jobs -F operation=edges -F image=@photo.jpg
     curl http://127.0.0.1:5080/jobs/JOB_ID
+    curl -o result.png http://127.0.0.1:5080/jobs/JOB_ID/result
 
-Then start one or more workers, each in its own terminal:
+Batches (up to 20 images), shared between all running workers:
 
-    HYPERCORE_WORKER_KEY="choose-a-long-secret-of-16-or-more" ./worker/build/hypercore-worker
+    curl -X POST http://127.0.0.1:5080/batches -F operation=edges -F images=@a.jpg -F images=@b.jpg
+    curl http://127.0.0.1:5080/batches/BATCH_ID
+    curl -o results.zip http://127.0.0.1:5080/batches/BATCH_ID/download
 
 ## Test
 
     dotnet test tests/HyperCore.Tests
+    ctest --test-dir worker/build --output-on-failure
 
 ## Not built yet
 
-Job splitting, worker heartbeats, user authentication, rate limiting, dashboard, deployment.
+Heartbeats and retries, user accounts, rate limits,
+dashboard, HTTPS, cleanup of old images, deployment.

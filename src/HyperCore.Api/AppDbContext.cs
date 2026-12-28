@@ -12,5 +12,6 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
         job.Property(j => j.Type).HasMaxLength(50);
         job.Property(j => j.Status).HasConversion<string>().HasMaxLength(20);   // readable in SQL
         job.HasIndex(j => new { j.Status, j.CreatedAt });   // "oldest queued job"
+        job.HasIndex(j => j.BatchId);
     }
 }

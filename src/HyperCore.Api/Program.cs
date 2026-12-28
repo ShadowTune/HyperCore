@@ -19,6 +19,12 @@ var workerKey = builder.Configuration["WorkerKey"];
 if (workerKey is null || workerKey.Length < 16)
     throw new InvalidOperationException("Set 'WorkerKey' to a secret of at least 16 characters.");
 
+var storageRoot = Path.GetFullPath(builder.Configuration["StoragePath"] ?? "../../storage",
+    builder.Environment.ContentRootPath);
+builder.Services.AddSingleton<IFileStorage>(new LocalFileStorage(storageRoot));
+// Large enough for a processed PNG coming back from a worker; uploads have their own lower limit.
+builder.WebHost.ConfigureKestrel(k => k.Limits.MaxRequestBodySize = 100 * 1024 * 1024);
+
 var app = builder.Build();
 
 // Create or upgrade the tables. Handy in development; in production this is a separate deploy step.
@@ -34,23 +40,8 @@ app.MapGet("/health", async (IDbContextFactory<AppDbContext> factory) =>
         : Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
 });
 
-app.MapPost("/jobs", async (SubmitJob request, IJobStore store) =>
-{
-    if (JobRules.Validate(request) is { } error)
-        return Results.BadRequest(new { error });
-    // Backpressure: refuse new work when the queue is long.
-    if (await store.CountQueuedAsync() >= 100)
-        return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
-
-    var job = new Job(Guid.NewGuid(), request.Type, request.Limit, JobStatus.Queued,
-        CreatedAt: DateTimeOffset.UtcNow);
-    await store.AddAsync(job);
-    return Results.Accepted($"/jobs/{job.Id}", job);
-});
-
+app.MapJobEndpoints();
+app.MapBatchEndpoints();
 app.MapWorkerEndpoints(workerKey);
-
-app.MapGet("/jobs/{id:guid}", async (Guid id, IJobStore store) =>
-    await store.FindAsync(id) is { } job ? Results.Ok(job) : Results.NotFound());
 
 app.Run();

@@ -483,3 +483,6 @@ $RECYCLE.BIN/
 
 # CMake build output
 worker/build/
+
+# Uploaded and processed images
+storage/

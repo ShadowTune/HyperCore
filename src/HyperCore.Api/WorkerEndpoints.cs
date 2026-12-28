@@ -1,8 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
 
-public record WorkResult(long Count);
-
 public static class WorkerKey
 {
     // Constant-time comparison: the response time must not reveal how much of a guess was right.
@@ -21,14 +19,29 @@ public static class WorkerEndpoints
                 : Results.Unauthorized());
 
         worker.MapPost("/next", async (IJobStore store) =>
-            await store.ClaimNextAsync() is { } job ? Results.Ok(new { job.Id, job.Limit }) : Results.NoContent());
+            await store.ClaimNextAsync() is { } job
+                ? Results.Ok(new { job.Id, operation = job.Type })
+                : Results.NoContent());
 
-        worker.MapPost("/jobs/{id:guid}/result", async (Guid id, WorkResult body, IJobStore store) =>
-            body.Count >= 0 && await store.FinishAsync(id, JobStatus.Succeeded, body.Count, null)
-                ? Results.NoContent() : Results.Conflict());
+        worker.MapGet("/jobs/{id:guid}/input", (Guid id, IFileStorage files) =>
+            files.Open(id, "input") is { } stream
+                ? Results.Stream(stream, "application/octet-stream")
+                : Results.NotFound());
+
+        worker.MapPost("/jobs/{id:guid}/result", async (Guid id, HttpRequest request, IJobStore store, IFileStorage files) =>
+        {
+            using var buffer = new MemoryStream();
+            await request.Body.CopyToAsync(buffer);
+            var png = buffer.ToArray();
+            if (!ImageRules.IsPng(png)) return Results.BadRequest();
+            if (await store.FindAsync(id) is not { Status: JobStatus.Running }) return Results.Conflict();
+
+            await files.SaveAsync(id, "result.png", png);   // file first, then mark the job done
+            return await store.FinishAsync(id, JobStatus.Succeeded, null) ? Results.NoContent() : Results.Conflict();
+        });
 
         worker.MapPost("/jobs/{id:guid}/fail", async (Guid id, IJobStore store) =>
-            await store.FinishAsync(id, JobStatus.Failed, null, "the worker could not complete this job")
+            await store.FinishAsync(id, JobStatus.Failed, "the image could not be processed")
                 ? Results.NoContent() : Results.Conflict());
     }
 }

@@ -3,83 +3,50 @@
 #include <csignal>
 #include <cstdlib>
 #include <iostream>
-#include <memory>
-#include <string>
 #include <thread>
+#include <vector>
 
-#include <curl/curl.h>
 #include <nlohmann/json.hpp>
+#include <opencv2/imgcodecs.hpp>
 
-#include "primes.hpp"
+#include "api_client.hpp"
+#include "operations.hpp"
 
 namespace {
-
-using json = nlohmann::json;
 
 std::atomic<bool> stop_requested{false};
 void on_signal(int) { stop_requested = true; }   // finish the current job, then exit
 
-struct Response {
-    long status = 0;   // 0 = the server could not be reached
-    std::string body;
-};
-
-// RAII: the curl handle is freed automatically when the client goes out of scope.
-class ApiClient {
-public:
-    ApiClient(std::string server, const std::string& key)
-        : server_(std::move(server)), curl_(curl_easy_init(), curl_easy_cleanup),
-          headers_(nullptr, curl_slist_free_all) {
-        auto* list = curl_slist_append(nullptr, "Content-Type: application/json");
-        headers_.reset(curl_slist_append(list, ("X-Worker-Key: " + key).c_str()));
-    }
-
-    Response post(const std::string& path, const std::string& body = "") {
-        Response response;
-        const auto url = server_ + path;
-        curl_easy_setopt(curl_.get(), CURLOPT_URL, url.c_str());
-        curl_easy_setopt(curl_.get(), CURLOPT_HTTPHEADER, headers_.get());
-        curl_easy_setopt(curl_.get(), CURLOPT_COPYPOSTFIELDS, body.c_str());
-        curl_easy_setopt(curl_.get(), CURLOPT_TIMEOUT, 10L);
-        curl_easy_setopt(curl_.get(), CURLOPT_WRITEFUNCTION, collect);
-        curl_easy_setopt(curl_.get(), CURLOPT_WRITEDATA, &response.body);
-        if (curl_easy_perform(curl_.get()) == CURLE_OK)
-            curl_easy_getinfo(curl_.get(), CURLINFO_RESPONSE_CODE, &response.status);
-        return response;
-    }
-
-private:
-    static std::size_t collect(char* data, std::size_t size, std::size_t count, void* out) {
-        static_cast<std::string*>(out)->append(data, size * count);
-        return size * count;
-    }
-
-    std::string server_;
-    std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> curl_;   // one handle reuses the connection
-    std::unique_ptr<curl_slist, decltype(&curl_slist_free_all)> headers_;
-};
-
+// Download, decode, process, encode, upload.
 void run_job(ApiClient& api, const std::string& assignment) {
-    std::string id;
+    std::string base;
     try {
-        const auto job = json::parse(assignment);
-        id = job.at("id").get<std::string>();
-        const auto limit = job.at("limit").get<std::uint64_t>();
-        if (limit < 2 || limit > 100'000'000) throw std::out_of_range("limit");
+        const auto job = nlohmann::json::parse(assignment);
+        base = "/worker/jobs/" + job.at("id").get<std::string>();
+        const auto operation = make_operation(job.at("operation").get<std::string>());
 
-        const auto count = count_primes_below(limit);
-        const auto reply = api.post("/worker/jobs/" + id + "/result", json{{"count", count}}.dump());
-        std::cout << "job " << id << ": " << count << " (HTTP " << reply.status << ")" << std::endl;
+        const auto download = api.get(base + "/input");
+        if (download.status != 200) throw std::runtime_error("could not download the image");
+
+        const std::vector<unsigned char> bytes(download.body.begin(), download.body.end());
+        const cv::Mat input = cv::imdecode(bytes, cv::IMREAD_COLOR);
+        if (input.empty()) throw std::runtime_error("the file is not a readable image");
+
+        std::vector<unsigned char> png;
+        cv::imencode(".png", operation->apply(input), png);
+
+        const auto reply = api.post(base + "/result", std::string(png.begin(), png.end()), "image/png");
+        std::cout << base << " done (HTTP " << reply.status << ")" << std::endl;
     } catch (const std::exception& error) {
         std::cerr << "job failed: " << error.what() << std::endl;
-        if (!id.empty()) api.post("/worker/jobs/" + id + "/fail");
+        if (!base.empty()) api.post(base + "/fail");
     }
 }
 
 }  // namespace
 
 int main() {
-    const char* key = std::getenv("HYPERCORE_WORKER_KEY");   // not an argument: `ps` would show it
+    const char* key = std::getenv("HYPERCORE_WORKER_KEY");
     const char* server = std::getenv("HYPERCORE_SERVER");
     if (!key) {
         std::cerr << "set HYPERCORE_WORKER_KEY\n";
@@ -95,7 +62,7 @@ int main() {
             const auto response = api.post("/worker/next");
             if (response.status == 200) {
                 run_job(api, response.body);
-                continue;   // there may be more work waiting
+                continue;
             }
             if (response.status != 204)
                 std::cerr << "server unavailable (HTTP " << response.status << "), retrying" << std::endl;

@@ -2,18 +2,19 @@ using Microsoft.EntityFrameworkCore;
 
 public enum JobStatus { Queued, Running, Succeeded, Failed }
 
-public record SubmitJob(string Type, long Limit);
-
-public record Job(Guid Id, string Type, long Limit, JobStatus Status, long? Result = null, string? Error = null,
-    DateTimeOffset CreatedAt = default, DateTimeOffset? StartedAt = null);
+// Type is the image operation, for example "grayscale".
+public record Job(Guid Id, string Type, JobStatus Status, string? Error = null,
+    DateTimeOffset CreatedAt = default, DateTimeOffset? StartedAt = null,
+    Guid? BatchId = null, int Position = 0);
 
 public interface IJobStore
 {
-    Task AddAsync(Job job);
+    Task AddAsync(IReadOnlyList<Job> jobs);
+    Task<List<Job>> FindBatchAsync(Guid batchId);
     Task<Job?> FindAsync(Guid id);
     Task<int> CountQueuedAsync();
     Task<Job?> ClaimNextAsync();
-    Task<bool> FinishAsync(Guid id, JobStatus status, long? result, string? error);
+    Task<bool> FinishAsync(Guid id, JobStatus status, string? error);
 }
 
 // The only class that talks to the database (Repository). The jobs table is also the queue.
@@ -22,11 +23,17 @@ public class JobStore(IDbContextFactory<AppDbContext> factory) : IJobStore
     // A job running longer than this is assumed abandoned by a dead worker and is handed out again.
     private static readonly TimeSpan Lease = TimeSpan.FromMinutes(2);
 
-    public async Task AddAsync(Job job)
+    public async Task AddAsync(IReadOnlyList<Job> jobs)
     {
         await using var db = await factory.CreateDbContextAsync();
-        db.Jobs.Add(job);
-        await db.SaveChangesAsync();
+        db.Jobs.AddRange(jobs);
+        await db.SaveChangesAsync();   // EF wraps this in one transaction
+    }
+
+    public async Task<List<Job>> FindBatchAsync(Guid batchId)
+    {
+        await using var db = await factory.CreateDbContextAsync();
+        return await db.Jobs.AsNoTracking().Where(j => j.BatchId == batchId).OrderBy(j => j.Position).ToListAsync();
     }
 
     public async Task<Job?> FindAsync(Guid id)
@@ -63,13 +70,12 @@ public class JobStore(IDbContextFactory<AppDbContext> factory) : IJobStore
     }
 
     // Only a running job can be finished, so a late duplicate report changes nothing.
-    public async Task<bool> FinishAsync(Guid id, JobStatus status, long? result, string? error)
+    public async Task<bool> FinishAsync(Guid id, JobStatus status, string? error)
     {
         await using var db = await factory.CreateDbContextAsync();
         return await db.Jobs.Where(j => j.Id == id && j.Status == JobStatus.Running)
             .ExecuteUpdateAsync(s => s
                 .SetProperty(j => j.Status, status)
-                .SetProperty(j => j.Result, result)
                 .SetProperty(j => j.Error, error)) == 1;
     }
 }
