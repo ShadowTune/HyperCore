@@ -148,6 +148,8 @@ for (const type of ['dragover', 'dragleave', 'drop']) {
 $('#upload').addEventListener('submit', guard(async (event) => {
   event.preventDefault();
   if (!chosen.length) throw new Error('Choose at least one image first.');
+  if (chosen.reduce((sum, file) => sum + file.size, 0) > 80 * 1024 * 1024)
+    throw new Error('A batch can be at most 80 MB in total.');
   const data = new FormData();
   data.append('operation', event.target.operation.value);
   for (const file of chosen) data.append('images', file);

@@ -7,6 +7,7 @@
 #include <vector>
 
 #include <nlohmann/json.hpp>
+#include <opencv2/core/utility.hpp>
 #include <opencv2/imgcodecs.hpp>
 
 #include "api_client.hpp"
@@ -67,6 +68,10 @@ int main() {
     }
     std::signal(SIGINT, on_signal);
     std::signal(SIGTERM, on_signal);
+    // One thread per worker by default: we scale by starting more workers, and letting every worker
+    // use every core would make them fight each other for the CPU.
+    const char* threads = std::getenv("HYPERCORE_THREADS");
+    cv::setNumThreads(threads ? std::atoi(threads) : 1);
     curl_global_init(CURL_GLOBAL_DEFAULT);
     {
         const char* delay = std::getenv("HYPERCORE_TEST_DELAY_SECONDS");

@@ -6,7 +6,8 @@ public enum JobStatus { Queued, Running, Succeeded, Failed }
 // Type is the image operation, for example "grayscale".
 public record Job(Guid Id, string Type, JobStatus Status, string? Error = null,
     DateTimeOffset CreatedAt = default, DateTimeOffset? LeaseExpiresAt = null, int Attempts = 0,
-    Guid? BatchId = null, int Position = 0, [property: JsonIgnore] Guid OwnerId = default);
+    Guid? BatchId = null, int Position = 0, [property: JsonIgnore] Guid OwnerId = default,
+    DateTimeOffset? StartedAt = null);
 
 public interface IJobStore
 {
@@ -21,7 +22,8 @@ public interface IJobStore
 }
 
 // The only class that talks to the database (Repository). The jobs table is also the queue.
-public class JobStore(IDbContextFactory<AppDbContext> factory, RetryOptions retry) : IJobStore
+public class JobStore(IDbContextFactory<AppDbContext> factory, RetryOptions retry, IScheduler scheduler)
+    : IJobStore
 {
     public async Task AddAsync(IReadOnlyList<Job> jobs)
     {
@@ -73,8 +75,28 @@ public class JobStore(IDbContextFactory<AppDbContext> factory, RetryOptions retr
             var claimable = db.Jobs.Where(j => j.Status == JobStatus.Queued ||
                 (j.Status == JobStatus.Running && j.LeaseExpiresAt < now && j.Attempts < max));
 
-            var job = await claimable.OrderBy(j => j.CreatedAt).AsNoTracking().FirstOrDefaultAsync();
-            if (job is null) return null;
+            // One row per user with waiting work; the scheduler chooses between them.
+            var waiting = await claimable.GroupBy(j => j.OwnerId)
+                .Select(g => new { OwnerId = g.Key, Oldest = g.Min(j => j.CreatedAt) })
+                .ToListAsync();
+            if (waiting.Count == 0) return null;
+
+            var owners = waiting.Select(w => w.OwnerId).ToList();
+            var running = await db.Jobs
+                .Where(j => j.Status == JobStatus.Running && j.LeaseExpiresAt >= now && owners.Contains(j.OwnerId))
+                .GroupBy(j => j.OwnerId)
+                .Select(g => new { OwnerId = g.Key, Count = g.Count() })
+                .ToDictionaryAsync(r => r.OwnerId, r => r.Count);
+            var started = await db.Jobs.Where(j => owners.Contains(j.OwnerId))
+                .GroupBy(j => j.OwnerId)
+                .Select(g => new { OwnerId = g.Key, Last = g.Max(j => j.StartedAt) })
+                .ToDictionaryAsync(r => r.OwnerId, r => r.Last);
+
+            var owner = scheduler.PickOwner(waiting.Select(w => new OwnerQueue(w.OwnerId, w.Oldest,
+                running.GetValueOrDefault(w.OwnerId), started.GetValueOrDefault(w.OwnerId))).ToList());
+            var job = await claimable.Where(j => j.OwnerId == owner)
+                .OrderBy(j => j.CreatedAt).ThenBy(j => j.Position).AsNoTracking().FirstOrDefaultAsync();
+            if (job is null) continue;   // another worker took it in the meantime
 
             var attempt = job.Attempts + 1;
             var expires = now + retry.Lease;
@@ -83,9 +105,10 @@ public class JobStore(IDbContextFactory<AppDbContext> factory, RetryOptions retr
                 .ExecuteUpdateAsync(s => s
                     .SetProperty(j => j.Status, JobStatus.Running)
                     .SetProperty(j => j.Attempts, attempt)
-                    .SetProperty(j => j.LeaseExpiresAt, expires));
+                    .SetProperty(j => j.LeaseExpiresAt, expires)
+                    .SetProperty(j => j.StartedAt, now));
             if (changed == 1)
-                return job with { Status = JobStatus.Running, Attempts = attempt, LeaseExpiresAt = expires };
+                return job with { Status = JobStatus.Running, Attempts = attempt, LeaseExpiresAt = expires, StartedAt = now };
         }
     }
 

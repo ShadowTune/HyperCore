@@ -5,6 +5,8 @@ using Microsoft.AspNetCore.Mvc;
 public static class BatchEndpoints
 {
     private const int MaxImages = 20;
+    // Below the server's 100 MB request limit, with room for the form itself.
+    private const long MaxTotalBytes = 80 * 1024 * 1024;
 
     public static void MapBatchEndpoints(this IEndpointRouteBuilder app)
     {
@@ -15,6 +17,9 @@ public static class BatchEndpoints
         {
             if (images.Count is 0 or > MaxImages)
                 return Results.BadRequest(new { error = $"send between 1 and {MaxImages} images" });
+
+            if (images.Sum(i => i.Length) > MaxTotalBytes)
+                return Results.BadRequest(new { error = "a batch can be at most 80 MB in total" });
 
             // Validate everything first, so a batch is accepted completely or not at all.
             var contents = new List<byte[]>();

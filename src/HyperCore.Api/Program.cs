@@ -17,6 +17,12 @@ builder.Services.AddDbContextFactory<AppDbContext>(o => o.UseNpgsql(connectionSt
 builder.Services.AddSingleton(new RetryOptions(
     TimeSpan.FromSeconds(builder.Configuration.GetValue("LeaseSeconds", 30)),
     builder.Configuration.GetValue("MaxAttempts", 3)));
+builder.Services.AddSingleton<IScheduler>(builder.Configuration["Scheduler"] switch
+{
+    null or "fair" => new FairScheduler(),
+    "fifo" => new FifoScheduler(),
+    var other => throw new InvalidOperationException($"Unknown scheduler '{other}'. Use 'fair' or 'fifo'.")
+});
 builder.Services.AddSingleton<IJobStore, JobStore>();
 builder.Services.AddSingleton<IAccountStore, AccountStore>();
 builder.Services.AddSingleton<IPasswordHasher<Account>, PasswordHasher<Account>>();

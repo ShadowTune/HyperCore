@@ -50,11 +50,24 @@ Operations: grayscale, blur, edges, thumbnail.
     curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:5080/jobs/JOB_ID
     curl -H "Authorization: Bearer $TOKEN" -o result.png http://127.0.0.1:5080/jobs/JOB_ID/result
 
-Batches (up to 20 images), shared between all running workers:
+Batches (up to 20 images and 80 MB), shared between all running workers:
 
     curl -H "Authorization: Bearer $TOKEN" -X POST http://127.0.0.1:5080/batches -F operation=edges -F images=@a.jpg -F images=@b.jpg
     curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:5080/batches/BATCH_ID
     curl -H "Authorization: Bearer $TOKEN" -o results.zip http://127.0.0.1:5080/batches/BATCH_ID/download
+
+## Scheduling
+
+Users take turns by default, so one large batch does not block everyone else. Set `Scheduler` to
+`fifo` to compare with first come, first served.
+
+## Benchmark
+
+With the API running and **all workers stopped**:
+
+    HYPERCORE_WORKER_KEY="your-worker-secret" python3 tools/benchmark.py --workers 1 2 4
+
+Each worker uses one OpenCV thread; change that with `HYPERCORE_THREADS`.
 
 ## Failure demo
 
